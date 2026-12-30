@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Starlit</title>
+<meta name="description" content="Daily and weekly to-dos that add up to something.">
+<meta name="theme-color" content="#eceef7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#10142a" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Starlit">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main id="view"></main>
+
+<nav aria-label="Main">
+  <button data-tab="tasks">To-dos</button>
+  <button data-tab="sky">Sky</button>
+  <button data-tab="settings">Settings</button>
+</nav>
+
+<div id="toast" role="status"></div>
+
+<dialog id="editor" aria-labelledby="editor-title">
+  <form>
+    <h2 id="editor-title"></h2>
+    <label class="field">What is it?
+      <input name="title" maxlength="120" autocomplete="off" required>
+    </label>
+    <fieldset id="cadence-field">
+      <legend>When?</legend>
+      <div class="segments">
+        <label><input type="radio" name="cadence" value="day"><span>Daily</span></label>
+        <label><input type="radio" name="cadence" value="week"><span>Weekly</span></label>
+      </div>
+    </fieldset>
+    <label class="switch" id="repeat-field">
+      <span><span id="repeat-label"></span><small id="repeat-hint"></small></span>
+      <input type="checkbox" name="repeat" role="switch">
+    </label>
+    <fieldset id="days-field">
+      <legend>On which days?</legend>
+      <div class="days" id="days"></div>
+    </fieldset>
+    <label class="field inline"><span id="target-label"></span>
+      <input name="target" type="number" inputmode="numeric" min="1" max="50" required>
+    </label>
+    <p class="error" id="editor-error" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="danger" id="delete">Delete</button>
+      <span class="spacer"></span>
+      <button type="button" id="cancel">Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>
