@@ -1,20 +1,19 @@
 :root {
-  color-scheme: light dark;
-  --bg: #eceef7; --card: #fcfcff; --ink: #1b2145; --soft: #565d80; --line: #cdd1e4; --faint: #dadeed;
-  --accent: #444fa3; --on-accent: #fff; --danger: #a92f45; --gold: #e8ab2e; --rose: #d0708c;
-  --night: #161b3d;
+  color-scheme: dark; /* always night */
+  --bg: #10142a; --card: rgb(27 32 64 / .88); --panel: #1b2040; --ink: #eceefa; --soft: #b6bddc; --line: #3b4370; --faint: #2b3259;
+  --accent: #a9b4f5; --on-accent: #161b3d; --danger: #f291a1; --gold: #f2c04f; --rose: #e892aa;
+  --night: #080b1b;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #10142a; --card: #1b2040; --ink: #eceefa; --soft: #a9b0d2; --line: #343b63; --faint: #272d52;
-    --accent: #a9b4f5; --on-accent: #161b3d; --danger: #f291a1; --gold: #f2c04f; --rose: #e892aa;
-    --night: #080b1b;
-  }
+html { background: var(--bg); }
+/* A fixed layer instead of background-attachment, which iPhones don't support. */
+body::before {
+  content: ""; position: fixed; z-index: -1; top: 0; left: 0; width: 100%; height: 100lvh;
+  background: url(background.webp) center / cover;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body {
-  margin: 0; background: var(--bg); color: var(--ink);
+  margin: 0; color: var(--ink);
   font: 1.0625rem/1.45 ui-rounded, "SF Pro Rounded", "Segoe UI", Roboto, system-ui, sans-serif;
 }
 main {
@@ -115,7 +114,7 @@ summary { color: var(--soft); padding: .5rem 0; cursor: pointer; }
 
 nav {
   position: fixed; inset: auto 0 0; display: flex; justify-content: center; gap: .25rem;
-  padding: .4rem .5rem calc(.4rem + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line);
+  padding: .4rem .5rem calc(.4rem + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line);
 }
 nav button { flex: 1; padding: .4rem .25rem; max-width: 10rem; border: 0; background: none; color: var(--soft); }
 nav button[aria-current] { background: var(--faint); color: var(--ink); font-weight: 650; }
@@ -124,7 +123,7 @@ nav button[aria-current] { background: var(--faint); color: var(--ink); font-wei
 #toast div { pointer-events: auto; display: flex; align-items: center; gap: .75rem; max-width: 32rem; padding: .5rem .5rem .5rem 1rem; min-height: 3.5rem; border-radius: 12px; background: var(--ink); color: var(--bg); }
 #toast button { flex: none; white-space: nowrap; background: none; border: 0; font-weight: 700; text-decoration: underline; }
 
-dialog { width: min(30rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); padding: 1.25rem; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); }
+dialog { width: min(30rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); padding: 1.25rem; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--ink); }
 dialog::backdrop { background: rgb(12 18 32 / .55); }
 form { display: grid; gap: 1.1rem; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
