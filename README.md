@@ -1,6 +1,6 @@
 # Starlit
 
-A small installable to-do app for daily and weekly tasks, with streaks and a night sky that gains stars as things get done.
+A small installable to-do app for daily and weekly tasks, with a streak for each task, a night sky that gains stars and moons as things get done, and a history by week or month.
 
 There is no server, account or tracking. Each person's to-dos live only in their own browser or installed app.
 
@@ -9,6 +9,10 @@ There is no server, account or tracking. Each person's to-dos live only in their
     python -m http.server 8000
 
 Then open http://localhost:8000. Your browser keeps an offline copy, so after an edit, reload and press Refresh when the app offers the new version.
+
+## See how it looks over time
+
+Add `?dev` to the address, for example http://localhost:8000/?dev. A bar at the top moves the date forward and checks things off for you. Test mode keeps its own pretend to-dos, so it never touches real ones.
 
 ## Publish a change
 
@@ -26,6 +30,8 @@ GitHub Pages picks it up in a minute or two. People see "A new version is ready"
 | `styles.css` | Colors and layout (colors are at the top) |
 | `app.js` | The screens, saving, backup and restore |
 | `logic.js` | Rules for what is due, what is done, and streaks |
+| `constellations.js` | Star positions and lines for each constellation |
+| `dev.js` | Test mode |
 | `sw.js` | Offline copy and updates |
 | `manifest.webmanifest`, `icons/` | Name and icon on the home screen |
 

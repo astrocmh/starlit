@@ -1,10 +1,15 @@
 import * as L from './logic.js';
+import { CONSTELLATIONS } from './constellations.js';
 
-const STORE = 'starlit-data';
+// Test mode (add ?dev to the address) has its own to-dos and its own calendar,
+// so nothing done there can touch the real ones. See dev.js.
+const DEV = new URLSearchParams(location.search).has('dev');
+const STORE = DEV ? 'starlit-dev-data' : 'starlit-data';
+const realToday = () => L.addDays(L.dayKey(), DEV ? Number(localStorage.getItem('starlit-dev-days')) || 0 : 0);
 const $ = s => document.querySelector(s);
 const view = $('#view'), editor = $('#editor'), form = editor.querySelector('form');
 
-let today = L.dayKey();
+let today = realToday();
 let selected = today;
 let tab = 'tasks';
 let state = load();
@@ -33,6 +38,19 @@ function save() {
   catch { toast('This device would not save that change. Its storage may be full.'); }
 }
 function commit() { save(); render(); }
+
+/* ---------- backup reminder ---------- */
+
+// Kept apart from the to-dos because it is about this device: { last, due }
+const REMINDER = DEV ? 'starlit-dev-backup' : 'starlit-backup';
+function backupInfo() {
+  try { return JSON.parse(localStorage.getItem(REMINDER)) || {}; } catch { return {}; }
+}
+function remindIn(days, last = backupInfo().last) {
+  try { localStorage.setItem(REMINDER, JSON.stringify({ last, due: L.addDays(today, days) })); }
+  catch { /* storage full: the reminder just shows again */ }
+}
+const backupDue = () => state.tasks.length > 0 && today >= (backupInfo().due ?? L.addDays(state.started, 30));
 
 /* ---------- small helpers ---------- */
 
@@ -92,35 +110,58 @@ function star(k, level) {
   return box;
 }
 
+function moon(lit) {
+  const full = lit === 1;
+  // The right half, then back up along the edge of the shadow.
+  const shape = full ? '<circle cx="20" cy="20" r="12" fill="#ffe9a8"/>' : lit > 0
+    ? `<path fill="#ffe9a8" d="M20 8A12 12 0 0 1 20 32A${(12 * Math.abs(1 - 2 * lit)).toFixed(2)} 12 0 0 ${lit > .5 ? 1 : 0} 20 8z"/>` : '';
+  const box = h('span', { class: 'star moon', 'aria-hidden': 'true' });
+  box.innerHTML = `<svg viewBox="0 0 40 40">${full ? '<circle cx="20" cy="20" r="17" fill="#ffe9a8" opacity=".18"/>' : ''}` +
+    `<circle cx="20" cy="20" r="12" fill="#333b70"/>${shape}` +
+    `<g fill="#1b2145" opacity=".13"><circle cx="24" cy="15" r="2.6"/><circle cx="16" cy="22" r="3.2"/><circle cx="24" cy="26" r="1.8"/></g></svg>`;
+  return box;
+}
+const moonWords = lit => lit === 1 ? 'full moon, everything weekly done' : `moon ${Math.round(lit * 100)}% lit`;
+
 /* ---------- to-dos ---------- */
 
-function cheer(done, total, streak) {
+function cheer(done, total) {
   if (selected !== today) return 'Did something and forgot to check it off? Add it here.';
   if (total && done === total) return 'That’s everything for today. Enjoy it.';
   if (done) return total - done === 1 ? 'Just one more to go.' : 'Nicely started. Keep going at your own pace.';
-  if (L.dayLevel(state, today)) return 'Today already counts.';
-  if (streak > 1) return `One thing today makes it ${streak + 1} days in a row.`;
+  const going = L.tasksFor(state, 'day', today).map(t => ({ t, n: L.taskStreak(state, t, today).current }))
+    .sort((a, b) => b.n - a.n)[0];
+  if (going?.n > 1) return `${going.t.title}: ${going.n} days in a row so far.`;
   if (L.totalDone(state)) return 'A fresh day. Pick one small thing to begin.';
   return 'Pick one small thing to begin.';
+}
+
+const completed = () => L.skyOf(state, CONSTELLATIONS, today).done;
+function announce(before) {
+  const now = completed();
+  if (now.length > before.length) {
+    toast(`You completed ${now[now.length - 1].figure.name}!`, 'See it', () => { tab = 'sky'; render(); scrollTo(0, 0); });
+  }
 }
 
 function taskRow(task) {
   const p = L.progress(state, task, selected);
   const many = p.target > 1;
-  const run = L.taskStreak(state, task, today);
+  const run = L.taskStreak(state, task, today).current;
   const notes = [
     many && `${p.count} of ${p.target}`,
     !task.repeat && 'One time',
-    run > 1 && `${plural(run, task.cadence)} in a row`,
   ].filter(Boolean).join(' · ');
 
   const press = () => {
-    const before = L.dayLevel(state, selected);
+    const daily = task.cadence === 'day';
+    const complete = () => daily ? L.dayLevel(state, selected) === 3 : L.moonOf(state, selected) === 1;
+    const before = complete(), figures = completed();
     if (p.done && many) return;
     if (p.done) L.uncheck(state, task, selected); else L.checkOff(state, task, selected);
     commit();
-    if (!p.done && before < 3 && L.dayLevel(state, selected) === 3 &&
-        L.tasksFor(state, 'day', selected).length) celebrate();
+    if (!before && complete()) celebrate();
+    announce(figures);
   };
   return h('li', { class: p.done ? 'task done' : 'task' },
     h('button', {
@@ -129,11 +170,13 @@ function taskRow(task) {
     },
       h('span', { class: 'box', 'aria-hidden': 'true', style: `--fill:${100 * p.count / p.target}%` },
         p.done ? '✓' : many ? '+' : ''),
-      h('span', { class: 'words' }, h('span', { class: 'title' }, task.title), notes && h('small', {}, notes))),
-    many && p.count > 0 && h('button', {
-      class: 'quiet', 'data-focus': `less-${task.id}`, 'aria-label': `Take one back: ${task.title}`,
-      onclick: () => { L.uncheck(state, task, selected); commit(); },
-    }, '−'),
+      h('span', { class: 'words' }, h('span', { class: 'title' }, task.title), notes && h('small', {}, notes),
+        run > 1 && h('span', { class: 'run' }, `${plural(run, task.cadence)} in a row`))),
+    // Always present, so a tap at zero can't land on the add button instead.
+    many && h('button', {
+      class: 'less', 'aria-disabled': p.count ? null : 'true', 'data-focus': `less-${task.id}`, 'aria-label': `Take one back: ${task.title}`,
+      onclick: () => { if (L.uncheck(state, task, selected)) commit(); },
+    }, h('span', { class: 'box', 'aria-hidden': 'true' }, '−')),
     h('button', {
       class: 'quiet', 'data-focus': `edit-${task.id}`, 'aria-label': `Edit ${task.title}`,
       onclick: () => openEditor(task),
@@ -145,12 +188,14 @@ function section(cadence, heading, note, empty) {
   const done = tasks.filter(t => L.progress(state, t, selected).done).length;
   const offDay = cadence === 'day' && selected === today ? state.tasks.filter(t =>
     t.cadence === 'day' && t.repeat && !t.archived && !tasks.includes(t)) : [];
+  const lit = cadence === 'week' ? L.moonOf(state, selected) : null;
   return h('section', {},
     h('div', { class: 'section-head' },
+      lit != null && h('span', { class: 'moon-spot', role: 'img', 'aria-label': moonWords(lit) }, moon(lit)),
       h('h2', {}, heading),
       tasks.length > 0 && h('span', { class: 'tally' }, `${done} of ${tasks.length}`),
       note && h('span', { class: 'note' }, note)),
-    tasks.length > 0 && h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * done / tasks.length}%` })),
+    tasks.length > 0 && cadence === 'day' && h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * done / tasks.length}%` })),
     tasks.length ? h('ul', {}, tasks.map(taskRow)) : h('p', { class: 'empty' }, empty),
     offDay.length > 0 && h('details', {},
       h('summary', {}, `Not scheduled today (${offDay.length})`),
@@ -165,7 +210,6 @@ function section(cadence, heading, note, empty) {
 function tasksView() {
   const daily = L.tasksFor(state, 'day', selected);
   const done = daily.filter(t => L.progress(state, t, selected).done).length;
-  const { current } = L.streaks(state, today);
   const weekStart = L.weekStartOf(selected, state.weekStart);
   const left = 7 - Math.round((L.parseKey(selected) - L.parseKey(weekStart)) / 864e5);
   const isToday = selected === today;
@@ -173,14 +217,18 @@ function tasksView() {
   return [
     h('header', {},
       h('h1', {}, fmt(selected, { weekday: 'long', month: 'long', day: 'numeric' })),
-      h('p', { class: 'cheer' }, cheer(done, daily.length, current)),
-      current > 0 && isToday && h('p', { class: 'streak' }, `${current}-day streak`)),
+      h('p', { class: 'cheer' }, cheer(done, daily.length))),
     h('div', { class: 'strip', role: 'group', 'aria-label': 'Last seven days' },
       L.ALL_DAYS.map(i => L.addDays(today, i - 6)).map(k => h('button', {
         'aria-pressed': String(k === selected), 'data-focus': `day-${k}`,
         'aria-label': `${fmt(k, { weekday: 'long', month: 'long', day: 'numeric' })}, ${LEVELS[L.dayLevel(state, k)]}`,
         onclick: () => { selected = k; render(); },
       }, star(k, L.dayLevel(state, k)), h('span', {}, k === today ? 'Today' : fmt(k, { weekday: 'short' }))))),
+    isToday && backupDue() && h('aside', { class: 'reminder', 'aria-label': 'Backup reminder' },
+      h('p', {}, h('strong', {}, 'Time for a quick backup'), h('small', {}, 'Your to-dos are only on this device. A saved copy keeps them safe.')),
+      h('div', { class: 'actions' },
+        h('button', { class: 'primary', onclick: backup }, 'Save a backup'),
+        h('button', { onclick: () => { remindIn(7); render(); } }, 'Not now'))),
     !isToday && h('button', { class: 'add', onclick: () => { selected = today; render(); } }, 'Back to today'),
     section('day', isToday ? 'Today' : 'This day', null,
       isToday ? 'No daily to-dos yet. Start with something easy, like making the bed.' : 'Nothing was on the list this day.'),
@@ -191,58 +239,169 @@ function tasksView() {
 
 /* ---------- sky ---------- */
 
+// Draws a constellation with one lit star per day given; the rest wait as faint dots.
+function drawFigure({ figure, days }) {
+  const lit = i => i < days.length;
+  // A line belongs to the later of its two stars, and is left out if a day was missed before it.
+  const linked = days.map((k, i) => i > 0 && L.joined(state, days[i - 1], k));
+  const lines = figure.lines.filter(l => linked[Math.max(...l)]).map(([a, b]) =>
+    `<path d="M${figure.stars[a]}L${figure.stars[b]}" stroke="#8f9bd0" stroke-width="1.5"/>`);
+  const stars = figure.stars.map(([x, y], i) => {
+    if (!lit(i)) return `<circle cx="${x}" cy="${y}" r="2" fill="#6f7cab"/>`;
+    const level = L.dayLevel(state, days[i]), tint = TINTS[scatter(days[i]).n % TINTS.length];
+    const glow = level === 3 ? `<circle cx="${x}" cy="${y}" r="10" fill="${tint}" opacity=".2"/>` : '';
+    return `${glow}<polygon points="${points(4, [0, 5, 7.5, 10][level], [0, 2.2, 2.8, 3.4][level])}" ` +
+      `transform="translate(${x - 20} ${y - 20})" fill="${tint}"/>`;
+  });
+  const box = h('div', { class: 'figure', role: 'img', 'aria-label': `${figure.name}, ${days.length} of ${figure.stars.length} stars lit` });
+  box.innerHTML = `<svg viewBox="0 0 300 220">${lines.join('')}${stars.join('')}</svg>`; // our own shapes only
+  return box;
+}
+
 function skyView() {
   const total = L.totalDone(state);
-  const { current, best } = L.streaks(state, today);
   const { next, prev } = L.milestone(total);
+  const sky = L.skyOf(state, CONSTELLATIONS, today);
+  // A finished constellation stays on show until the next one has its first star.
+  const resting = !sky.now.days.length && sky.done.length > 0;
+  const main = resting ? sky.done[sky.done.length - 1] : sky.now;
+  const left = main.figure.stars.length - main.days.length;
+  const collected = CONSTELLATIONS.map(figure => sky.done.filter(d => d.figure === figure)).filter(d => d.length);
+
   const firstDay = [state.started, ...Object.keys(state.log)].sort()[0];
   const thisWeek = L.weekStartOf(today, state.weekStart);
   let start = L.weekStartOf(firstDay, state.weekStart);
   const oldest = L.addDays(thisWeek, -25 * 7);
   if (start < oldest) start = oldest;
-  let end = L.addDays(start, 6 * 7);
-  if (end <= thisWeek) end = L.addDays(thisWeek, 7);
-  const cells = [], lines = [];
-  let i = 0, last = null;
-  for (let k = start; k < end; k = L.addDays(k, 1)) {
-    const level = L.dayLevel(state, k);
-    const cell = star(k, level);
-    // Join neighboring days into constellations, one week per row.
-    const { x, y } = scatter(k);
-    const spot = level ? { x: i % 7 * 40 + 20 + x, y: Math.floor(i / 7) * 40 + 20 + y } : null;
-    if (spot && last && i % 7) lines.push(`M${last.x} ${last.y}L${spot.x} ${spot.y}`);
-    last = spot;
-    i++;
-    if (k > today) cell.classList.add('ahead');
-    else {
+  const cells = [];
+  const add = (cell, label) => {
+    if (label) {
       cell.removeAttribute('aria-hidden');
       cell.setAttribute('role', 'img');
-      cell.setAttribute('aria-label', `${fmt(k, { month: 'long', day: 'numeric' })}: ${LEVELS[level]}`);
-      cell.title = cell.getAttribute('aria-label');
+      cell.setAttribute('aria-label', label);
+      cell.title = label;
     }
-    if (k === today) cell.classList.add('now');
     cells.push(cell);
+  };
+  for (let from = start; from <= thisWeek; from = L.addDays(from, 7)) {
+    const day = k => fmt(k, { month: 'long', day: 'numeric' });
+    for (const k of L.ALL_DAYS.map(i => L.addDays(from, i))) {
+      const level = L.dayLevel(state, k), cell = star(k, level);
+      if (k > today) cell.classList.add('ahead');
+      if (k === today) cell.classList.add('now');
+      add(cell, k <= today && `${day(k)}: ${LEVELS[level]}`);
+    }
+    const lit = L.moonOf(state, from); // the week's moon closes each row
+    add(lit == null ? h('span') : moon(lit), lit != null && `Week of ${day(from)}: ${moonWords(lit)}`);
   }
-  const web = h('div', { class: 'lines', 'aria-hidden': 'true' });
-  web.innerHTML = `<svg viewBox="0 0 280 ${i / 7 * 40}"><path d="${lines.join('')}"/></svg>`;
+  let moons = 0;
+  for (let k = L.weekStartOf(firstDay, state.weekStart); k <= today; k = L.addDays(k, 7)) if (L.moonOf(state, k) === 1) moons++;
+  const runs = state.tasks.filter(t => t.repeat && !t.archived)
+    .map(t => ({ t, ...L.taskStreak(state, t, today) })).filter(r => r.best > 1)
+    .sort((a, b) => b.current - a.current || b.best - a.best);
   const stat = (n, label) => h('div', {}, h('dt', {}, label), h('dd', {}, String(n)));
   return [
     h('header', {},
       h('h1', {}, 'Your sky'),
-      h('p', { class: 'cheer' }, 'Every day you check something off adds a star. Days in a row join into constellations.')),
-    h('dl', { class: 'stats' }, stat(current, 'Day streak'), stat(best, 'Longest streak'), stat(total, 'Things done')),
-    h('p', { class: 'milestone' }, `${next - total} more to reach ${next} things done`),
+      h('p', { class: 'cheer' }, 'Each day you do a daily to-do lights the next star. Keep going the next day and a line joins them.')),
+    drawFigure(main),
+    h('div', { class: 'caption' },
+      h('strong', {}, main.figure.name), h('small', {}, main.figure.meaning),
+      h('p', {}, resting ? `Complete! Next up: ${sky.now.figure.name}.`
+        : `${main.days.length} of ${main.figure.stars.length} stars. ${left === 1 ? 'One more day completes it.' : `${left} more days complete it.`}`)),
+    h('dl', { class: 'stats' }, stat(sky.days.length, 'Stars'), stat(sky.done.length, 'Constellations'), stat(moons, 'Full moons')),
+    h('p', { class: 'milestone' }, `${plural(total, 'thing')} done. ${next - total} more to reach ${next}.`),
     h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * (total - prev) / (next - prev)}%` })),
-    h('div', { class: 'sky-days', 'aria-hidden': 'true' }, orderedDays().map(d => h('span', {}, dayName(d)))),
-    h('div', { class: 'sky' }, web, cells),
+    collected.length > 0 && h('section', {},
+      h('h2', {}, 'Your constellations'),
+      h('ul', { class: 'collection' }, collected.map(times => h('li', {},
+        drawFigure(times[times.length - 1]),
+        h('span', {}, times[0].figure.name, times.length > 1 && ` ×${times.length}`))))),
+    h('section', {},
+      h('h2', {}, 'Day by day'),
+      h('div', { class: 'sky-days', 'aria-hidden': 'true' }, orderedDays().map(d => h('span', {}, dayName(d))), h('span', {}, 'Week')),
+      h('div', { class: 'sky' }, cells),
     h('div', { class: 'legend' }, [[1, 'Started'], [2, 'Half'], [3, 'Whole day']].map(([l, t]) =>
-      h('span', {}, star(today, l), t))),
+      h('span', {}, star(today, l), t)), h('span', {}, moon(1), 'Whole week'))),
+    h('section', {},
+      h('h2', {}, 'Streaks'),
+      runs.length ? h('ul', { class: 'runs' }, runs.map(r => h('li', {},
+        h('span', { class: 'words' }, r.t.title, h('small', {}, `Best: ${plural(r.best, r.t.cadence)}`)),
+        r.current > 0 ? h('span', { class: 'run' }, `${plural(r.current, r.t.cadence)} in a row`)
+          : h('span', { class: 'tally' }, 'Ready to restart'))))
+        : h('p', { class: 'empty' }, 'Each repeating to-do has its own streak. Do one twice in a row and it shows up here.')),
+  ];
+}
+
+/* ---------- history ---------- */
+
+const BARS = 12;
+let unit = 'week';
+let page = 0;    // 0 is the latest group of bars, 1 the group before it
+let picked = 0;  // how many periods back the chosen bar is
+
+function historyView() {
+  const one = unit === 'week' ? 'week' : 'month';
+  const at = back => L.periodOf(state, unit, today, -back);
+  const first = [state.started, ...Object.keys(state.log)].sort()[0];
+  const bars = Array.from({ length: BARS }, (_, i) => page * BARS + BARS - 1 - i)
+    .map(back => ({ back, ...at(back), ...L.summarize(state, at(back)) }));
+  const top = Math.max(1, ...bars.map(b => b.things));
+  const name = b => unit === 'month' ? fmt(b.from, { month: 'long', year: 'numeric' })
+    : b.back === 0 ? 'This week' : `Week of ${fmt(b.from, { month: 'long', day: 'numeric' })}`;
+  const label = (b, i) => {
+    const prev = bars[i - 1];
+    const part = o => fmt(b.from, o), changed = o => !prev || fmt(prev.from, o) !== part(o);
+    return unit === 'week'
+      ? [String(L.parseKey(b.from).getDate()), changed({ month: 'short' }) ? part({ month: 'short' }) : '']
+      : [part({ month: 'short' }), changed({ year: 'numeric' }) ? part({ year: 'numeric' }) : ''];
+  };
+  const choose = (u, p) => { unit = u; page = p; picked = p * BARS; render(); };
+
+  const now = bars.find(b => b.back === picked);
+  const before = L.summarize(state, at(picked + 1)).things;
+  const { rows, finished } = L.taskHistory(state, unit, now, today);
+  const stat = (n, text) => h('div', {}, h('dt', {}, text), h('dd', {}, String(n)));
+
+  return [
+    h('header', {},
+      h('h1', {}, 'Your history'),
+      h('p', { class: 'cheer' }, `Things done each ${one}. Pick a bar to look closer.`)),
+    h('div', { class: 'units', role: 'group', 'aria-label': 'Show by' }, [['week', 'Weeks'], ['month', 'Months']].map(([u, t]) =>
+      h('button', { 'aria-pressed': String(unit === u), 'data-focus': `unit-${u}`, onclick: () => choose(u, 0) }, t))),
+    h('div', { class: 'chart', role: 'group', 'aria-label': `Things done each ${one}` }, bars.map((b, i) => {
+      const [main, extra] = label(b, i);
+      return h('button', {
+        'aria-pressed': String(b.back === picked), 'data-focus': `bar-${b.from}`,
+        'aria-label': `${name(b)}: ${plural(b.things, 'thing')} done`,
+        onclick: () => { picked = b.back; render(); },
+      },
+        h('span', { class: 'plot' },
+          h('b', {}, String(b.things)),
+          h('i', { class: b.things ? null : 'none', style: `height:${80 * b.things / top}%` })),
+        h('span', { class: 'tick' }, main, h('span', {}, extra)));
+    })),
+    (page > 0 || bars[0].from > first) && h('div', { class: 'pager' },
+      bars[0].from > first && h('button', { 'data-focus': 'earlier', onclick: () => choose(unit, page + 1) }, 'Earlier'),
+      page > 0 && h('button', { class: 'later', 'data-focus': 'later', onclick: () => choose(unit, page - 1) }, 'Later')),
+    h('section', { 'aria-live': 'polite' },
+      h('h2', {}, name(now)),
+      before > 0 && now.things > before && h('p', { class: 'cheer' }, `${now.things - before} more than the ${one} before.`),
+      h('dl', { class: 'stats' }, stat(now.things, 'Things done'), stat(now.active, 'Active days'), stat(now.whole, 'Whole days')),
+      rows.length > 0 && h('ul', { class: 'history' }, rows.map(r => h('li', {},
+        h('span', { class: 'words' }, r.task.title),
+        h('span', { class: 'tally' }, `${r.done} of ${plural(r.of, r.unit)}`),
+        h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * r.done / r.of}%` }))))),
+      finished.length > 0 && h('p', {}, h('strong', {}, 'One-time to-dos finished: '), finished.map(t => t.title).join(', ')),
+      !rows.length && !finished.length && h('p', { class: 'empty' },
+        picked ? 'Nothing recorded here.' : 'Check something off and it will show up here.')),
   ];
 }
 
 /* ---------- settings ---------- */
 
 function settingsView() {
+  const { last } = backupInfo();
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: restore });
   return [
     h('header', {}, h('h1', {}, 'Settings')),
@@ -253,6 +412,7 @@ function settingsView() {
     h('section', {},
       h('h2', {}, 'Backup'),
       h('p', {}, 'Your to-dos are stored only on this device. Nobody else can see them, and nobody else can recover them. Save a backup now and then, or to move to a new phone.'),
+      h('p', { class: 'last-backup' }, last ? `Last backup: ${fmt(last, { month: 'long', day: 'numeric', year: 'numeric' })}` : 'No backup saved from this device yet.'),
       h('div', { class: 'actions' },
         h('button', { onclick: backup }, 'Save a backup'),
         h('button', { onclick: () => file.click() }, 'Restore a backup'), file)),
@@ -264,15 +424,17 @@ function settingsView() {
 }
 
 async function backup() {
+  const saved = () => { remindIn(30, today); render(); };
   const file = new File([JSON.stringify(state, null, 1)], `starlit-backup-${today}.json`, { type: 'application/json' });
   // Phones: the share sheet can save to Files or Drive. Computers: a normal download.
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; }
+    try { await navigator.share({ files: [file] }); return saved(); }
     catch (e) { if (e.name === 'AbortError') return; }
   }
   const url = URL.createObjectURL(file);
   h('a', { href: url, download: file.name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+  saved();
 }
 
 async function restore(e) {
@@ -284,6 +446,7 @@ async function restore(e) {
   if (!data) return toast('That file isn’t a Starlit backup. Nothing was changed.');
   const old = state;
   state = data;
+  remindIn(30); // the file just used is a backup
   commit();
   toast('Backup restored.', 'Undo', () => { state = old; commit(); }, 15000);
 }
@@ -371,7 +534,7 @@ function celebrate() {
 function render() {
   const focus = document.activeElement?.dataset?.focus;
   const open = !!view.querySelector('details[open]');
-  view.replaceChildren(...{ tasks: tasksView, sky: skyView, settings: settingsView }[tab]().filter(Boolean));
+  view.replaceChildren(...{ tasks: tasksView, sky: skyView, history: historyView, settings: settingsView }[tab]().filter(Boolean));
   if (open) view.querySelector('details')?.setAttribute('open', '');
   if (focus) view.querySelector(`[data-focus="${focus}"]`)?.focus({ preventScroll: true });
   for (const b of document.querySelectorAll('nav button')) {
@@ -382,13 +545,15 @@ $('nav').addEventListener('click', e => {
   if (!e.target.dataset.tab) return;
   tab = e.target.dataset.tab;
   selected = today;
+  unit = 'week';
+  page = picked = 0;
   render();
   scrollTo(0, 0);
 });
 
 function rollOver() {
-  if (L.dayKey() === today) return;
-  today = selected = L.dayKey();
+  if (realToday() === today) return;
+  today = selected = realToday();
   render();
 }
 setInterval(rollOver, 30000);
@@ -406,3 +571,16 @@ if ('serviceWorker' in navigator) {
 }
 
 render();
+
+if (DEV) import('./dev.js').then(dev => dev.start({
+  now: () => ({ state, today }),
+  replace(next) { state = next; },
+  // Runs a change to the to-dos or the date, then saves and redraws.
+  change(run) {
+    const before = completed();
+    run();
+    today = selected = realToday();
+    commit();
+    announce(before);
+  },
+}));

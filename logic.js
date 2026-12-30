@@ -102,9 +102,10 @@ export function uncheck(state, task, k) {
 const totalOn = (state, k) => Object.values(state.log[k] || {}).reduce((a, b) => a + b, 0);
 export const totalDone = state => Object.keys(state.log).reduce((n, k) => n + totalOn(state, k), 0);
 
+// The day's star, from daily to-dos only:
 // 0 nothing yet, 1 started, 2 at least half, 3 the whole day
 export function dayLevel(state, k) {
-  const n = totalOn(state, k);
+  const n = state.tasks.reduce((sum, t) => sum + (t.cadence === 'day' ? timesOn(state, t.id, k) : 0), 0);
   if (!n) return 0;
   const daily = tasksFor(state, 'day', k);
   if (!daily.length) return Math.min(3, n);
@@ -113,34 +114,127 @@ export function dayLevel(state, k) {
   return done * 2 >= daily.length ? 2 : 1;
 }
 
-// Any one thing checked off keeps the streak. Days with nothing scheduled don't
-// break it (up to 6 in a row), and today never counts against you until it is over.
-export function streaks(state, today) {
-  const first = Object.keys(state.log).sort()[0];
-  let current = 0, best = 0, blank = 0;
-  if (first) for (let k = first; k <= today; k = addDays(k, 1)) {
-    if (totalOn(state, k)) {
-      blank = 0;
-      best = Math.max(best, ++current);
-    } else if (k < today && (state.tasks.some(t => scheduledDaily(t, k)) || ++blank > 6)) {
-      current = 0;
-    }
+// The week's moon, from weekly to-dos only: 0 is dark, 1 is full, null means none were set.
+// Partial progress counts, so 1 of 3 walks lights part of the moon.
+export function moonOf(state, k) {
+  const end = addDays(weekStartOf(k, state.weekStart), 6);
+  const weekly = tasksFor(state, 'week', end);
+  if (!weekly.length) return null;
+  return weekly.reduce((sum, t) => {
+    const p = progress(state, t, end);
+    return sum + p.count / p.target;
+  }, 0) / weekly.length;
+}
+
+// Every day with a daily to-do done lights the next star, one constellation after
+// another, starting over after the last. Missed days take no star away, but see joined().
+// Returns { days, done: [{ figure, days }], now: { figure, days } }.
+export function skyOf(state, figures, today) {
+  const days = Object.keys(state.log).sort().filter(k => k <= today && dayLevel(state, k) > 0);
+  const done = [];
+  let used = 0, figure = figures[0];
+  while (days.length - used >= figure.stars.length) {
+    done.push({ figure, days: days.slice(used, used += figure.stars.length) });
+    figure = figures[done.length % figures.length];
+  }
+  return { days, done, now: { figure, days: days.slice(used) } };
+}
+
+// A day is missed when something was on the daily list and none of it was touched.
+// A day with nothing on the list is a day off, not a miss.
+function missedDay(state, k) {
+  if (dayLevel(state, k)) return false;
+  return state.tasks.some(t => {
+    if (t.cadence !== 'day') return false;
+    if (t.repeat) return scheduledDaily(t, k);
+    const finished = progress(state, t, k).done && daysThatCount(state, t, k).pop() < k;
+    return existsOn(t, k) && !finished;
+  });
+}
+
+// Whether a line joins the stars of two active days: only if none between was missed.
+export function joined(state, earlier, later) {
+  for (let k = addDays(earlier, 1); k < later; k = addDays(k, 1)) if (missedDay(state, k)) return false;
+  return true;
+}
+
+// Each to-do has its own streak, in days or weeks. Days it isn't scheduled don't
+// break it, and today or this week never counts against it until it is over.
+export function taskStreak(state, task, today) {
+  let current = 0, best = 0;
+  if (!task.repeat) return { current, best };
+  const weekly = task.cadence === 'week';
+  const thisPeriod = weekly ? weekStartOf(today, state.weekStart) : today;
+  for (let k = weekly ? weekStartOf(task.created, state.weekStart) : task.created;
+       k <= thisPeriod; k = addDays(k, weekly ? 7 : 1)) {
+    if (!weekly && !scheduledDaily(task, k)) continue;
+    if (progress(state, task, k).done) best = Math.max(best, ++current);
+    else if (k < thisPeriod) current = 0;
   }
   return { current, best };
 }
 
-export function taskStreak(state, task, today) {
-  if (!task.repeat) return 0;
-  const weekly = task.cadence === 'week';
-  const thisPeriod = weekly ? weekStartOf(today, state.weekStart) : today;
-  let run = 0;
-  for (let k = weekly ? weekStartOf(task.created, state.weekStart) : task.created;
-       k <= thisPeriod; k = addDays(k, weekly ? 7 : 1)) {
-    if (!weekly && !scheduledDaily(task, k)) continue;
-    if (progress(state, task, k).done) run++;
-    else if (k < thisPeriod) run = 0;
+// The week or month holding day k, as { from, to }, moved by a number of periods.
+export function periodOf(state, unit, k, move = 0) {
+  if (unit === 'week') {
+    const from = addDays(weekStartOf(k, state.weekStart), move * 7);
+    return { from, to: addDays(from, 6) };
   }
-  return run;
+  const d = parseKey(k);
+  return {
+    from: dayKey(new Date(d.getFullYear(), d.getMonth() + move, 1, 12)),
+    to: dayKey(new Date(d.getFullYear(), d.getMonth() + move + 1, 0, 12)),
+  };
+}
+
+export function summarize(state, { from, to }) {
+  let things = 0, active = 0, whole = 0;
+  for (let k = from; k <= to; k = addDays(k, 1)) {
+    const n = totalOn(state, k);
+    things += n;
+    if (n) active++;
+    if (n && dayLevel(state, k) === 3 && tasksFor(state, 'day', k).length) whole++;
+  }
+  return { things, active, whole };
+}
+
+// How each to-do went in a period: { task, done, of, unit: 'day'|'week'|'time' }.
+// Today and the current week are only counted once done, so nothing looks missed early.
+export function taskHistory(state, unit, { from, to }, today) {
+  const rows = [], finished = [];
+  for (const task of state.tasks) {
+    let done = 0, of = 0;
+    if (!task.repeat) {
+      const last = daysThatCount(state, task, today).pop();
+      if (last && last >= from && last <= to && progress(state, task, last).done) finished.push(task);
+      continue;
+    }
+    if (task.cadence === 'day') {
+      for (let k = from; k <= to && k <= today; k = addDays(k, 1)) {
+        if (!scheduledDaily(task, k)) continue;
+        const ok = progress(state, task, k).done;
+        if (ok) done++;
+        if (ok || k < today) of++;
+      }
+      if (of) rows.push({ task, done, of, unit: 'day' });
+      continue;
+    }
+    // A week belongs to the month it ends in.
+    for (let end = addDays(weekStartOf(from, state.weekStart), 6); end <= to; end = addDays(end, 7)) {
+      const start = addDays(end, -6);
+      if (start > today || end < task.created) continue;
+      const p = progress(state, task, end);
+      const over = end < today && !(task.archived && task.archived <= end);
+      if (unit === 'week') {
+        if (p.count || over) rows.push({ task, done: p.count, of: p.target, unit: 'time' });
+      } else {
+        if (p.done) done++;
+        if (p.done || over) of++;
+      }
+    }
+    if (of) rows.push({ task, done, of, unit: 'week' });
+  }
+  return { rows, finished };
 }
 
 const MILESTONES = [10, 25, 50, 100, 200, 350, 500, 750, 1000];

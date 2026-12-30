@@ -4,7 +4,7 @@
 // replaced and the app offers a refresh. There is no version number to bump.
 // If you add a new file to the app, add it to this list.
 const FILES = [
-  './', 'styles.css', 'app.js', 'logic.js', 'manifest.webmanifest',
+  './', 'styles.css', 'app.js', 'logic.js', 'constellations.js', 'dev.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
 ];
 // Named after this folder because all of one person's GitHub Pages sites share storage.
